@@ -5,7 +5,7 @@ title: paperpaper — Privacy Policy
 
 # paperpaper — Privacy Policy
 
-_Last updated: 2026-09-17_
+_Last updated: 2026-12-09_
 
 paperpaper is a macOS application that rotates wallpapers on your desktop and displays optional captions about the place in each photo. We have designed paperpaper to keep as much as possible on your own Mac.
 
@@ -30,7 +30,7 @@ paperpaper fetches photographs from Unsplash via the public Unsplash REST API. S
 - Photo metadata and image URLs (anonymous GET requests).
 - A `download_location` ping per photo, as required by the Unsplash API guidelines, when a photo is applied as a wallpaper.
 
-These calls do not contain any personal information. They are governed by [Unsplash's Privacy Policy](https://unsplash.com/privacy).
+These calls do not contain any account, device or tracking identifiers. When "nearby" photos are turned on (Settings → Schedule), the search text sent to Unsplash includes the name of your city and its state or country — for example "architecture Berkeley CA" — so that results come from near you. Your coordinates are never sent; they are only used on your Mac to check how far away each photo was taken. Choose "Anywhere in the world" to stop sending any location name. These calls are governed by [Unsplash's Privacy Policy](https://unsplash.com/privacy).
 
 ### 2. Ollama (optional, runs locally)
 

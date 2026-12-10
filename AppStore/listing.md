@@ -58,19 +58,19 @@ wallpaper,desktop,rotate,unsplash,widget,photo,architecture,scenery,daily,menuba
 
 ## Support URL (required)
 
-<<https://your-website-or-github-page.example/paperpaper/support>>
+https://ethanpany.github.io/paperpaper-wallpaper-app/
 
-> If you don't have one yet, a one-page GitHub repo README with a "Report an issue" link works for review.
+> GitHub Pages site built from `index.md` in this repo (live).
 
 ## Marketing URL (optional)
 
-<<https://your-website-or-github-page.example/paperpaper>>
+https://ethanpany.github.io/paperpaper-wallpaper-app/
 
 ## Privacy Policy URL (REQUIRED — App Store Connect blocks submission without one)
 
-<<https://your-website-or-github-page.example/paperpaper/privacy>>
+https://ethanpany.github.io/paperpaper-wallpaper-app/privacy/
 
-> Use the privacy.md document in this folder as the source.
+> GitHub Pages rendering of `privacy.md` at the repo root (live). `AppStore/privacy.md` is a copy without the Jekyll front matter; keep them in sync.
 
 ## Copyright
 
@@ -94,7 +94,7 @@ Lifestyle
 
 App Store Connect → App Information → App Privacy.
 
-**Do you collect data from this app?** No.
+**Do you collect data from this app?** <<DECIDE>> — this used to be a plain No. The nearby-photo search sends the user's city and state/country name to Unsplash as search text (when "nearby" is on, which is the default), so consider declaring **Coarse Location → App Functionality, not linked to the user, not used for tracking**. Optional cloud AI providers are configured by the user with their own key and send nothing to the developer.
 
 If review pushes back because you make outbound network calls, the rationale is:
 
@@ -106,7 +106,7 @@ So the data-types page should remain empty.
 
 ## Export Compliance
 
-In Info.plist add (if not already):
+Done: the app target sets this via `INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO` (build 5 onward):
 
 ```
 <key>ITSAppUsesNonExemptEncryption</key>
@@ -134,9 +134,9 @@ To exercise the rotation flow during review:
 2. Click the menu bar icon → "Rotate now". A new wallpaper from Unsplash will be set on the desktop.
 3. Add the paperpaper widget from the macOS widget gallery — three styles are available.
 
-Unsplash API: paperpaper fetches photos from Unsplash via the public REST API with an access key embedded in the build. We comply with Unsplash's API guidelines including the `download_location` tracking ping and full photographer attribution. The Unsplash production application has been registered.
+Unsplash API: paperpaper fetches photos from Unsplash via the public REST API. The app needs an Unsplash access key, entered in Settings → Connections. <<DECIDE: either give the reviewer a working key here, or ship a built-in production key — the current build has no built-in key, so without one the reviewer will see no photos.>> We comply with Unsplash's API guidelines including the `download_location` tracking ping and full photographer attribution. The Unsplash production application has been registered.
 
-Privacy: no analytics, no crash reporters, no third-party SDKs. The only outbound calls are to api.unsplash.com and (if Ollama is installed) 127.0.0.1:11434.
+Privacy: no analytics, no crash reporters, no third-party SDKs. By default the only outbound calls are to Unsplash and (if Ollama is installed) 127.0.0.1:11434. Two optional features, both off until the user sets them up in Settings → Connections, send data elsewhere: a user-chosen OpenAI-compatible cloud AI provider (with the user's own API key), and Ollama web search (with the user's own Ollama API key).
 
 ## Demo Account
 
