@@ -8,11 +8,9 @@ struct SourceView: View {
     @State private var unsplashKey: String = ""
     @State private var status: TestStatus = .idle
     @State private var message: String?
-    @State private var showAdvanced: Bool = false
 
     var body: some View {
-        Form {
-            Section("Unsplash") {
+        Section("Unsplash") {
                 SecureField("Access Key", text: $unsplashKey)
                 HStack {
                     Button("Save") { save() }
@@ -35,17 +33,7 @@ struct SourceView: View {
                     Label("Get an Unsplash Access Key →", systemImage: "arrow.up.right.square")
                         .font(.caption)
                 }
-            }
-
-            DisclosureGroup(isExpanded: $showAdvanced) {
-                Text("Nothing advanced here yet. Unsplash authentication is a single API key.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } label: {
-                Label("Advanced", systemImage: "ellipsis.circle")
-            }
         }
-        .formStyle(.grouped)
         .onAppear { unsplashKey = KeychainService.shared.get(.unsplashAccessKey) ?? "" }
     }
 
@@ -130,7 +118,7 @@ struct IntelligenceView: View {
     }
 
     var body: some View {
-        Form {
+        Group {
             Section("Provider") {
                 Picker("Model provider", selection: Binding(
                     get: { provider },
@@ -284,7 +272,6 @@ struct IntelligenceView: View {
                 Label("Advanced", systemImage: "ellipsis.circle")
             }
         }
-        .formStyle(.grouped)
         .onAppear {
             ollamaAPIKey = KeychainService.shared.get(.ollamaAuthHeader) ?? ""
             openAIKey = KeychainService.shared.get(.openAIAPIKey) ?? ""
@@ -305,9 +292,50 @@ struct IntelligenceView: View {
 
     // MARK: - OpenAI-compatible section
 
+    /// The preset whose base URL matches what's configured, or nil for a
+    /// hand-typed endpoint.
+    private var activePreset: AIProvider.CloudPreset? {
+        AIProvider.matchingPreset(baseURL: openAIBaseURL)
+    }
+
+    private func apply(preset: AIProvider.CloudPreset) {
+        openAIBaseURL = preset.baseURL
+        if let model = preset.model { openAIModel = model }
+        // A new endpoint may well accept tools even if the last one didn't.
+        UserDefaults.standard.removeObject(forKey: AIProvider.Keys.toolsUnsupported)
+        availableModels = []
+        status = .idle
+        message = nil
+        modelsError = nil
+    }
+
     @ViewBuilder
     private var openAISection: some View {
         Section("Cloud API") {
+            Picker("Service", selection: Binding(
+                get: { activePreset?.name ?? customSentinel },
+                set: { name in
+                    guard let preset = AIProvider.cloudPresets.first(where: { $0.name == name }) else { return }
+                    apply(preset: preset)
+                }
+            )) {
+                ForEach(AIProvider.cloudPresets) { preset in
+                    Text(preset.name).tag(preset.name)
+                }
+                Divider()
+                Text("Custom…").tag(customSentinel)
+            }
+            if let preset = activePreset {
+                HStack(spacing: 12) {
+                    Text(preset.note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Link(destination: URL(string: preset.keysURL)!) {
+                        Label("Get a key", systemImage: "arrow.up.right.square")
+                            .font(.caption)
+                    }
+                }
+            }
             TextField("Base URL", text: $openAIBaseURL)
                 .textContentType(.URL)
             SecureField("API key", text: $openAIKey)
@@ -344,7 +372,7 @@ struct IntelligenceView: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
-            Text("Works with OpenAI, OpenRouter, Together, Groq, LM Studio, llama.cpp, vLLM and similar. A vision-capable model is needed to read the photo.")
+            Text("Works with any OpenAI-compatible endpoint — DeepSeek, OpenAI, OpenRouter, Together, Groq, LM Studio, llama.cpp, vLLM. A vision-capable model is needed to read the photo; text-only models still write captions from metadata alone.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if let status = applier.lastEnrichmentStatus {
@@ -476,14 +504,16 @@ private struct HelpCommandRow: View {
 }
 
 /// Connections — Unsplash (image source) + Ollama (intelligence) on a single page.
+/// One scroll view, one Form. Source and Intelligence used to be two separate
+/// grouped Forms stacked inside a ScrollView, which gave the pane nested
+/// scrolling and two competing sets of section insets.
 struct ConnectionsView: View {
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                SourceView()
-                IntelligenceView()
-            }
+        Form {
+            SourceView()
+            IntelligenceView()
         }
+        .formStyle(.grouped)
     }
 }
 
