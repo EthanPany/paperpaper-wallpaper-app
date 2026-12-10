@@ -23,7 +23,20 @@ final class NetworkMonitor {
     @ObservationIgnored
     private var started = false
 
+    /// Callbacks fired whenever connectivity FLIPS. The rotation engine uses
+    /// this to retry a deferred rotation the moment the network comes back,
+    /// instead of sitting out the remainder of its backoff.
+    @ObservationIgnored
+    private var changeHandlers: [(Bool) -> Void] = []
+
     private init() {}
+
+    /// Register a connectivity-change observer. Fires on transitions only, on
+    /// the main actor. Handlers live for the lifetime of the process — only
+    /// long-lived singletons register here.
+    func onChange(_ handler: @escaping (Bool) -> Void) {
+        changeHandlers.append(handler)
+    }
 
     func start() {
         guard !started else { return }
@@ -31,7 +44,9 @@ final class NetworkMonitor {
         monitor.pathUpdateHandler = { [weak self] path in
             let connected = path.status == .satisfied
             Task { @MainActor in
-                self?.isConnected = connected
+                guard let self, self.isConnected != connected else { return }
+                self.isConnected = connected
+                for handler in self.changeHandlers { handler(connected) }
             }
         }
         monitor.start(queue: queue)
