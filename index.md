@@ -10,7 +10,7 @@ A macOS app that rotates a fresh photograph onto your desktop on whatever schedu
 
 For help, bug reports, or feature requests:
 
-- **Issues**: [github.com/EthanPany/paperpaper/issues](https://github.com/EthanPany/paperpaper/issues)
+- **Issues**: [github.com/EthanPany/paperpaper-wallpaper-app/issues](https://github.com/EthanPany/paperpaper-wallpaper-app/issues)
 - **Email**: pyy122759996@gmail.com
 
 We typically respond within a couple of days.

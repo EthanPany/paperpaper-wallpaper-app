@@ -26,8 +26,8 @@ Capture on your own Mac with `Cmd+Shift+4 → Spacebar → click window`, then r
 5. **Settings → Schedule tab showing rotation rule.**
    Caption: `Every hour, every morning, every Friday — you decide.`
 
-6. **Library / Discover tab showing a grid of past wallpapers.**
-   Caption: `Browse, favourite, and revisit anything you've seen.`
+6. **Discover tab showing topic search results.**
+   Caption: `Pick a topic, or let paperpaper surface a varied feed.`
 
 ## App icon
 
