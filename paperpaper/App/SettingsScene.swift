@@ -3,12 +3,11 @@ import SwiftUI
 /// Settings content rendered inside the main window (not a separate Settings scene).
 struct SettingsPane: View {
     enum Section: String, Hashable, CaseIterable {
-        case discover, library, schedule, connections, sync, data
+        case discover, schedule, connections, sync, data
 
         var label: String {
             switch self {
             case .discover: return "Discover"
-            case .library: return "Library"
             case .schedule: return "Schedule"
             case .connections: return "Connections"
             case .sync: return "Sync"
@@ -19,7 +18,6 @@ struct SettingsPane: View {
         var icon: String {
             switch self {
             case .discover: return "sparkles"
-            case .library: return "square.grid.2x2"
             case .schedule: return "clock.arrow.2.circlepath"
             case .connections: return "link"
             case .sync: return "icloud"
@@ -38,9 +36,6 @@ struct SettingsPane: View {
             DiscoverView()
                 .tabItem { Label(Section.discover.label, systemImage: Section.discover.icon) }
                 .tag(Section.discover)
-            LibraryView()
-                .tabItem { Label(Section.library.label, systemImage: Section.library.icon) }
-                .tag(Section.library)
             RotationView()
                 .tabItem { Label(Section.schedule.label, systemImage: Section.schedule.icon) }
                 .tag(Section.schedule)
