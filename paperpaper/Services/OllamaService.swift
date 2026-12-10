@@ -573,6 +573,17 @@ extension OllamaService {
         guard openAIAuthHeader() != nil else { throw OllamaError.missingAPIKey }
         let url = try openAIBaseURL().appending(path: "/chat/completions")
 
+        // Not every OpenAI-compatible endpoint accepts `tools` — vision
+        // endpoints in particular often reject them with a 400. The agent can
+        // work without tools (it has a JSON-commit path), so once an endpoint
+        // has told us no, stop sending them rather than failing every
+        // enrichment from then on. Scoped to THIS endpoint and model: switching
+        // either is a different question, and a sticky global flag would have
+        // silently disabled tool calling for the rest of the install's life.
+        let fingerprint = toolSupportFingerprint()
+        let knownBad = UserDefaults.standard.string(forKey: AIProvider.Keys.toolsUnsupported) == fingerprint
+        let tools = knownBad ? [] : tools
+
         var body: [String: Any] = [
             "model": openAIModel(),
             "temperature": temperature,
@@ -626,6 +637,15 @@ extension OllamaService {
         guard (200..<300).contains(http.statusCode) else {
             let snippet = bodyString.count > 800 ? String(bodyString.prefix(800)) + "…" : bodyString
             ollamaLog.error("openai chat HTTP \(http.statusCode, privacy: .public) body=\(snippet, privacy: .public)")
+            // "This model does not support tools / function calling" — retry
+            // once without them and remember the answer. Losing tool calls
+            // costs the agent its MapKit / web lookups, not its output: it
+            // still commits through the JSON path.
+            if (400...422).contains(http.statusCode), !tools.isEmpty, mentionsToolSupport(bodyString) {
+                ollamaLog.notice("openai chat: endpoint rejected tools — retrying without them")
+                UserDefaults.standard.set(fingerprint, forKey: AIProvider.Keys.toolsUnsupported)
+                return try await chatOpenAI(messages: messages, tools: [], temperature: temperature)
+            }
             throw OllamaError.http(status: http.statusCode, body: bodyString)
         }
 
@@ -652,6 +672,26 @@ extension OllamaService {
         }
 
         return OllamaChatMessage(role: "assistant", content: content, images: nil, tool_calls: toolCalls, tool_name: nil)
+    }
+
+    /// Identifies the endpoint + model a tool-support verdict applies to.
+    private func toolSupportFingerprint() -> String {
+        let base = (try? openAIBaseURL().absoluteString) ?? "-"
+        return "\(base)|\(openAIModel())"
+    }
+
+    /// Does an error body look like "this model doesn't do tool calling"?
+    /// Every provider words it differently, but it has to be a statement ABOUT
+    /// tools — a bare "invalid request" that happens to contain the word
+    /// "function" is not grounds for turning tool calling off.
+    private func mentionsToolSupport(_ body: String) -> Bool {
+        let lowered = body.lowercased()
+        guard lowered.contains("tool") || lowered.contains("function") else { return false }
+        return [
+            "not support", "not supported", "unsupported", "does not support",
+            "unknown parameter", "unrecognized parameter", "invalid parameter",
+            "unsupported parameter", "not available for this model",
+        ].contains { lowered.contains($0) }
     }
 
     /// Load an image, downscale to fit within `maxDimension` PIXELS, JPEG-
