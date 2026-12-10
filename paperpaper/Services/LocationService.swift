@@ -24,25 +24,39 @@ final class LocationService: NSObject {
         /// Bare city ("Pacifica") — a middle rung; Unsplash often tags photos
         /// with just the city, no region suffix.
         var cityName: String?
-        /// Coarse region — state or country ("California" / "United States").
-        /// The crucial fallback rung: a small town has almost no Unsplash
-        /// architecture, so without a broad regional hint the query collapses
-        /// to a worldwide search and the wallpaper lands on another continent.
+        /// MapKit's `regionName`, which despite the name is the COUNTRY
+        /// ("United States", "Spain") — not the state. The crucial fallback
+        /// rung: a small town has almost no Unsplash architecture, so without
+        /// a broad hint the query collapses to a worldwide search.
         var regionName: String?
+        /// ISO country code ("US", "GB"). The anchor for locality
+        /// verification — a candidate photo tagged "United Kingdom" while the
+        /// user is in "US" is the Berkeley-CA-vs-Berkeley-Gloucestershire bug,
+        /// and this is what lets us reject it without asking a model.
+        var countryCode: String?
+        var latitude: Double?
+        var longitude: Double?
 
-        var queryHint: String? { displayName.trimmedNonEmpty }
-
-        /// Search hints ordered most-specific → broadest, deduped, blanks
-        /// dropped. Feeds the rotation query ladder. The bare city is preferred
-        /// over `displayName` ("Pacifica" vs "Pacifica, CA") — Unsplash's text
-        /// search treats both nearly identically, so querying both wastes a
-        /// rung of rate limit on a near-duplicate search.
-        var searchHints: [String] {
-            var seen = Set<String>()
-            return [cityName ?? displayName, regionName]
-                .compactMap { $0?.trimmedNonEmpty }
-                .filter { seen.insert($0.lowercased()).inserted }
+        /// The disambiguating context after the city in `displayName` — "CA"
+        /// for "Berkeley, CA", "Spain" for "Barcelona, Spain". Empty when
+        /// MapKit only gave us a bare city.
+        var adminContext: String? {
+            let parts = displayName.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count > 1 else { return nil }
+            return parts.dropFirst().joined(separator: " ").trimmedNonEmpty
         }
+
+        /// City PLUS its disambiguating context, comma-free, for keyword
+        /// search: "Berkeley CA". This is the single most important hint —
+        /// searching the bare city name is what sent a Berkeley, California
+        /// user photos of Berkeley, Gloucestershire.
+        var disambiguatedCity: String? {
+            guard let city = cityName?.trimmedNonEmpty ?? displayName.trimmedNonEmpty else { return nil }
+            guard let admin = adminContext, !admin.isEmpty else { return city }
+            if city.lowercased().contains(admin.lowercased()) { return city }
+            return "\(city) \(admin)"
+        }
+
     }
 
     private let log = Logger(subsystem: "me.ethanpan.paperpaper", category: "location")
@@ -64,6 +78,7 @@ final class LocationService: NSObject {
     private static let displayNameKey = "nearby.displayName"
     private static let cityNameKey = "nearby.cityName"
     private static let regionNameKey = "nearby.regionName"
+    private static let countryCodeKey = "nearby.countryCode"
     private static let latitudeKey = "nearby.latitude"
     private static let longitudeKey = "nearby.longitude"
 
@@ -214,10 +229,14 @@ final class LocationService: NSObject {
             log.info("last-known region looks like a street address (\(displayName, privacy: .public)) — ignoring")
             return nil
         }
+        let coord = lastKnownCoordinate()
         return Region(
             displayName: displayName,
             cityName: UserDefaults.standard.string(forKey: Self.cityNameKey)?.trimmedNonEmpty,
-            regionName: UserDefaults.standard.string(forKey: Self.regionNameKey)?.trimmedNonEmpty
+            regionName: UserDefaults.standard.string(forKey: Self.regionNameKey)?.trimmedNonEmpty,
+            countryCode: UserDefaults.standard.string(forKey: Self.countryCodeKey)?.trimmedNonEmpty,
+            latitude: coord?.latitude,
+            longitude: coord?.longitude
         )
     }
 
@@ -228,6 +247,8 @@ final class LocationService: NSObject {
         else { defaults.removeObject(forKey: Self.cityNameKey) }
         if let area = region.regionName { defaults.set(area, forKey: Self.regionNameKey) }
         else { defaults.removeObject(forKey: Self.regionNameKey) }
+        if let code = region.countryCode { defaults.set(code, forKey: Self.countryCodeKey) }
+        else { defaults.removeObject(forKey: Self.countryCodeKey) }
         defaults.set(coordinate.latitude, forKey: Self.latitudeKey)
         defaults.set(coordinate.longitude, forKey: Self.longitudeKey)
     }
@@ -278,14 +299,25 @@ final class LocationService: NSObject {
             let reps = item.addressRepresentations
             let cityCtx = reps?.cityWithContext?.trimmedNonEmpty
             let cityName = reps?.cityName?.trimmedNonEmpty
+            // MapKit's `regionName` is the COUNTRY ("United States"), and
+            // `region` is its ISO code ("US") — the pair the locality gate
+            // compares Unsplash's `location.country` against.
             let regionName = reps?.regionName?.trimmedNonEmpty
+            let countryCode = reps?.region?.identifier.trimmedNonEmpty
 
             guard let displayName = cityCtx ?? cityName ?? regionName else {
                 log.info("reverse geocode: no city-level component resolved")
                 return nil
             }
-            log.info("reverse geocode resolved region: \(displayName, privacy: .public) city=\(cityName ?? "-", privacy: .public) region=\(regionName ?? "-", privacy: .public)")
-            return Region(displayName: displayName, cityName: cityName, regionName: regionName)
+            log.info("reverse geocode resolved region: \(displayName, privacy: .public) city=\(cityName ?? "-", privacy: .public) country=\(regionName ?? "-", privacy: .public) code=\(countryCode ?? "-", privacy: .public)")
+            return Region(
+                displayName: displayName,
+                cityName: cityName,
+                regionName: regionName,
+                countryCode: countryCode,
+                latitude: location.coordinate.latitude,
+                longitude: location.coordinate.longitude
+            )
         } catch {
             log.error("reverse geocode failed: \(error.localizedDescription, privacy: .public)")
             return nil

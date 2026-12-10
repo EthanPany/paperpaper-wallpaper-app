@@ -31,6 +31,17 @@ final class Photo {
     var lastSeenAt: Date?
     var favoritedAt: Date?
     var hiddenAt: Date?
+    /// Set when the vision model's locality pre-check said this photo cannot
+    /// be where we were searching. Deliberately NOT `lastSeenAt` — that field
+    /// means "was on the desktop", and writing to it would make a photo the
+    /// user never saw look like the current wallpaper.
+    var rejectedAt: Date?
+    /// The region the rejection was for ("Berkeley, CA"). A photo rejected for
+    /// Berkeley is perfectly valid once you're in London, so the exclusion is
+    /// scoped to the place it was judged against rather than being permanent.
+    var rejectedForRegion: String?
+    /// The model's one-line reason, for the log and the Status panel.
+    var rejectedReason: String?
 
     @Relationship(deleteRule: .cascade, inverse: \ExifRecord.photo)
     var exif: ExifRecord?

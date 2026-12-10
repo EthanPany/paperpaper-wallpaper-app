@@ -16,6 +16,14 @@ struct MenuBarContent: View {
 
     private var currentPayload: WidgetPayload? { WidgetPayload.read() }
 
+    /// "Rotation running · next at 4:00 PM" — state and next fire in one line.
+    private var statusLine: String {
+        let state = engine.isRunning ? "Rotation running" : "Rotation paused"
+        guard let next = engine.nextFireAt else { return state }
+        let time = next.formatted(date: .omitted, time: .shortened)
+        return engine.isRunning ? "\(state) · next at \(time)" : "\(state) · would fire at \(time)"
+    }
+
     /// Reachability line text, named for the selected model provider so it
     /// reads "Cloud API reachable" when an OpenAI-compatible API is configured
     /// instead of always saying "Ollama".
@@ -50,14 +58,25 @@ struct MenuBarContent: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(engine.isRunning ? "Rotation running" : "Rotation paused")
-                    .font(.subheadline)
-                if let next = engine.nextFireAt {
-                    Text(engine.isRunning
-                         ? "Next at \(next.formatted(date: .omitted, time: .shortened))"
-                         : "Would fire at \(next.formatted(date: .omitted, time: .shortened))")
+                // One status line, not three. A rotation blocked by the
+                // offline / battery guard is owed rather than lost, and this
+                // popover is where people look first when the wallpaper hasn't
+                // changed — so that takes the line when it applies.
+                if let owed = engine.owedSince {
+                    Label("Owed since \(owed.formatted(date: .omitted, time: .shortened)) — runs automatically",
+                          systemImage: "clock.badge.exclamationmark")
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                } else {
+                    Text(statusLine)
+                        .font(.subheadline)
+                }
+                if let provenance = engine.lastPickProvenance {
+                    Text(provenance)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 if let err = engine.lastError {
                     Text(err)
@@ -93,10 +112,24 @@ struct MenuBarContent: View {
 
             Divider()
 
-            Button("Rotate now", systemImage: "forward.end") {
+            Button {
                 Task { await engine.rotateNow() }
+            } label: {
+                HStack(spacing: 6) {
+                    if engine.isRotating {
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.7)
+                            .tint(.secondary)
+                    } else {
+                        Image(systemName: "forward.end")
+                    }
+                    Text(engine.isRotating ? "Finding a photo…" : "Rotate now")
+                        .foregroundStyle(engine.isRotating ? .secondary : .primary)
+                }
             }
             .buttonStyle(.borderless)
+            .disabled(engine.isRotating)
 
             Button("Reapply wallpaper", systemImage: "arrow.uturn.down") {
                 Task { await WallpaperApplier.shared.reapplyMostRecent() }

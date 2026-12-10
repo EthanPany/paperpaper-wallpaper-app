@@ -64,69 +64,32 @@ enum ArchitectureAgent {
         for photo: Photo,
         imageFileURL: URL?,
         searchQuery: String? = nil,
-        searchWasLocationBiased: Bool = false
+        searchWasLocationBiased: Bool = false,
+        resuming session: Session? = nil
     ) async -> Confirmed? {
-        // Geographic anchor for the photo: EXIF GPS first (exact capture
-        // point), else the Unsplash API's photo coordinates. Unsplash strips
-        // GPS from most downloads, so the API position is what usually fires.
-        let gps: (lat: Double, lon: Double)?
-        if let lat = photo.exif?.latitude, let lon = photo.exif?.longitude {
-            gps = (lat, lon)
-        } else if let lat = photo.locationLatitude, let lon = photo.locationLongitude {
-            gps = (lat, lon)
+        // Continue the locality conversation when we have one: same system
+        // prompt, same metadata, same image — so the provider serves all of it
+        // from its prompt cache and we pay only for the new turn.
+        var messages: [OllamaChatMessage]
+        if let session {
+            messages = session.messages
+            messages.append(OllamaChatMessage(
+                role: "user",
+                content: enrichmentHandoffPrompt(),
+                images: nil, tool_calls: nil, tool_name: nil
+            ))
+            log.info("agent: resuming locality session (\(session.messages.count, privacy: .public) messages) for \(photo.unsplashID, privacy: .public)")
         } else {
-            gps = nil
-        }
-
-        // Only pre-search landmarks when the PHOTO has coordinates. Without a
-        // region, MKLocalSearch centers on the *user's* current location — the
-        // resulting POIs would be presented to the model as photo metadata and
-        // localize a photo of Madrid to the user's home town.
-        let initialNearby = gps != nil ? await mapkitSearch(query: "landmark", at: gps, radius: 800) : []
-        let area = photo.areaText.isEmpty ? nil : photo.areaText
-
-        // Where the USER is — context only, never treated as the photo's
-        // location. Cheap read (no live GPS fix); rotation just refreshed it.
-        let userRegion = LocationService.shared.cachedRegion?.displayName
-
-        log.info("agent start: gps=\(gps == nil ? "no" : "yes", privacy: .public) area=\(area ?? "-", privacy: .public) initialNearby=\(initialNearby.count, privacy: .public) query=\(searchQuery ?? "-", privacy: .public) localBias=\(searchWasLocationBiased, privacy: .public) userRegion=\(userRegion ?? "-", privacy: .public) image=\(imageFileURL?.path ?? "-", privacy: .public)")
-
-        let imageB64: String?
-        if let imageFileURL {
-            imageB64 = await OllamaService.imageBase64(from: imageFileURL, maxDimension: 768)
-            if imageB64 == nil {
-                log.error("agent: failed to load image from \(imageFileURL.path, privacy: .public)")
-            }
-        } else {
-            imageB64 = nil
-        }
-
-        // Build the initial conversation.
-        var messages: [OllamaChatMessage] = []
-        messages.append(OllamaChatMessage(
-            role: "system",
-            content: systemPrompt(),
-            images: nil,
-            tool_calls: nil,
-            tool_name: nil
-        ))
-        messages.append(OllamaChatMessage(
-            role: "user",
-            content: userPrompt(
-                photo: photo,
-                area: area,
-                gps: gps,
-                initialNearby: initialNearby,
-                userRegion: userRegion,
+            messages = await baseMessages(
+                for: photo,
+                imageFileURL: imageFileURL,
                 searchQuery: searchQuery,
                 searchWasLocationBiased: searchWasLocationBiased
-            ),
-            images: imageB64.map { [$0] },
-            tool_calls: nil,
-            tool_name: nil
-        ))
+            )
+        }
 
         let tools = activeTools()
+        let gps = photoGPS(photo)
 
         // Agentic loop.
         for iteration in 0..<maxIterations {
@@ -236,7 +199,211 @@ enum ArchitectureAgent {
         return nil
     }
 
+
+    /// Geographic anchor for the photo: EXIF GPS first (exact capture point),
+    /// else the Unsplash API's photo coordinates. Unsplash strips GPS from most
+    /// downloads, so the API position is what usually fires.
+    private static func photoGPS(_ photo: Photo) -> (lat: Double, lon: Double)? {
+        if let lat = photo.exif?.latitude, let lon = photo.exif?.longitude {
+            return (lat, lon)
+        }
+        if let lat = photo.locationLatitude, let lon = photo.locationLongitude {
+            return (lat, lon)
+        }
+        return nil
+    }
+
+    /// System prompt + the single user turn carrying the photo's metadata and
+    /// the image. Identical bytes for the locality screen and the enrichment,
+    /// which is what makes the second call a prompt-cache hit.
+    private static func baseMessages(
+        for photo: Photo,
+        imageFileURL: URL?,
+        searchQuery: String?,
+        searchWasLocationBiased: Bool
+    ) async -> [OllamaChatMessage] {
+        let gps = photoGPS(photo)
+
+        // Only pre-search landmarks when the PHOTO has coordinates. Without a
+        // region, MKLocalSearch centers on the *user's* current location — the
+        // resulting POIs would be presented to the model as photo metadata and
+        // localize a photo of Madrid to the user's home town.
+        let initialNearby = gps != nil ? await mapkitSearch(query: "landmark", at: gps, radius: 800) : []
+        let area = photo.areaText.isEmpty ? nil : photo.areaText
+
+        // Where the USER is — context only, never treated as the photo's
+        // location. Cheap read (no live GPS fix); rotation just refreshed it.
+        let userRegion = LocationService.shared.cachedRegion?.displayName
+
+        log.info("agent start: gps=\(gps == nil ? "no" : "yes", privacy: .public) area=\(area ?? "-", privacy: .public) initialNearby=\(initialNearby.count, privacy: .public) query=\(searchQuery ?? "-", privacy: .public) localBias=\(searchWasLocationBiased, privacy: .public) userRegion=\(userRegion ?? "-", privacy: .public) image=\(imageFileURL?.path ?? "-", privacy: .public)")
+
+        let imageB64: String?
+        if let imageFileURL {
+            imageB64 = await OllamaService.imageBase64(from: imageFileURL, maxDimension: 768)
+            if imageB64 == nil {
+                log.error("agent: failed to load image from \(imageFileURL.path, privacy: .public)")
+            }
+        } else {
+            imageB64 = nil
+        }
+
+        // Build the initial conversation.
+        var messages: [OllamaChatMessage] = []
+        messages.append(OllamaChatMessage(
+            role: "system",
+            content: systemPrompt(),
+            images: nil,
+            tool_calls: nil,
+            tool_name: nil
+        ))
+        messages.append(OllamaChatMessage(
+            role: "user",
+            content: userPrompt(
+                photo: photo,
+                area: area,
+                gps: gps,
+                initialNearby: initialNearby,
+                userRegion: userRegion,
+                searchQuery: searchQuery,
+                searchWasLocationBiased: searchWasLocationBiased
+            ),
+            images: imageB64.map { [$0] },
+            tool_calls: nil,
+            tool_name: nil
+        ))
+        return messages
+    }
+
+    // MARK: - Locality screening (shares one conversation with enrichment)
+
+    /// The running conversation with the model. Handed from `screenLocality`
+    /// to `confirm` so the enrichment continues the SAME exchange instead of
+    /// starting a second one: the image and the metadata block are then a
+    /// cached prefix on the provider's side rather than a second upload, and
+    /// the model answers the caption question already knowing what it decided
+    /// about the location.
+    struct Session: Sendable {
+        var messages: [OllamaChatMessage]
+    }
+
+    /// Outcome of the pre-apply locality question.
+    enum Screening: Sendable {
+        /// Nothing contradicts the region. Carries the conversation so far.
+        case match(Session)
+        /// The model found hard evidence the photo is somewhere else. The
+        /// caller marks the photo rejected and picks another.
+        case mismatch(reason: String, session: Session)
+        /// No model, or an unparseable answer — treated as "no objection".
+        case unavailable
+    }
+
+    /// Ask, as the FIRST turn of the enrichment conversation, whether the photo
+    /// can be where we searched.
+    ///
+    /// Deliberately narrow. A vision model cannot tell Berkeley, California
+    /// from Berkeley, Gloucestershire from pixels — that's what the metadata
+    /// gate in `PlaceVerifier` is for. What a model CAN do is catch a gross
+    /// contradiction: Cyrillic shop fronts for a Lisbon query, right-hand-drive
+    /// traffic and British road signage for a US one. So we only ask for a
+    /// veto, and only act on a confident "no" with a stated reason.
+    static func screenLocality(
+        for photo: Photo,
+        imageFileURL: URL?,
+        region: LocationService.Region,
+        searchQuery: String? = nil,
+        searchWasLocationBiased: Bool = false
+    ) async -> Screening {
+        var messages = await baseMessages(
+            for: photo,
+            imageFileURL: imageFileURL,
+            searchQuery: searchQuery,
+            searchWasLocationBiased: searchWasLocationBiased
+        )
+        let place = [region.cityName, region.regionName]
+            .compactMap { $0 }
+            .joined(separator: ", ")
+        let target = place.isEmpty ? region.displayName : place
+
+        messages.append(OllamaChatMessage(
+            role: "user",
+            content: localityStepPrompt(target: target),
+            images: nil, tool_calls: nil, tool_name: nil
+        ))
+
+        guard let reply = try? await OllamaService.shared.chat(messages: messages, tools: [], temperature: 0) else {
+            log.info("locality screen: model unreachable — no objection")
+            return .unavailable
+        }
+        messages.append(reply)
+        let session = Session(messages: messages)
+
+        guard let range = reply.content.range(of: "\\{[\\s\\S]*\\}", options: .regularExpression),
+              let obj = (try? JSONSerialization.jsonObject(with: Data(reply.content[range].utf8))) as? [String: Any]
+        else {
+            log.info("locality screen: unparseable answer — no objection")
+            return .unavailable
+        }
+
+        let consistent: Bool?
+        if let b = obj["consistent"] as? Bool { consistent = b }
+        else if let str = obj["consistent"] as? String {
+            consistent = ["true", "yes"].contains(str.lowercased())
+        } else { consistent = nil }
+
+        let reason = (obj["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        log.info("locality screen for \(target, privacy: .public): consistent=\(String(describing: consistent), privacy: .public) reason=\(reason, privacy: .public)")
+
+        // Only a confident, explained "no" counts. A small local model that
+        // shrugs, hedges or forgets the schema must not be able to veto every
+        // photo — being wrong here costs the user a rotation.
+        if consistent == false, !reason.isEmpty {
+            return .mismatch(reason: reason, session: session)
+        }
+        return .match(session)
+    }
+
     // MARK: - Prompts
+
+    /// The locality question, asked as the first turn so the rest of the
+    /// conversation (and its cached prefix) can be reused for the captions.
+    private static func localityStepPrompt(target: String) -> String {
+        """
+        STEP 0 — PLACE CHECK. Do this before anything else, and do NOT identify
+        the building yet.
+
+        I am about to show this photo to someone in: \(target).
+        Is the photo CONSISTENT with that place?
+
+        Reply with ONLY this JSON object, no prose:
+        {"consistent": true|false, "reason": "<8 words max>"}
+
+        How to decide:
+          • Default to true. You are looking for a CONTRADICTION, not proof.
+          • Answer false ONLY for hard evidence it is somewhere else: signage in
+            a language not used there, a named landmark you can read that is in
+            another country, traffic driving on the other side of the road,
+            vegetation or climate that cannot occur there.
+          • Architectural style, building age, "it looks European", and a
+            general resemblance to somewhere famous are NOT evidence. Many
+            places look alike. If you are unsure at all, answer true.
+          • If you answer false you MUST name the specific evidence in `reason`.
+        """
+    }
+
+    /// Handoff from the place check into the caption work, in the same
+    /// conversation. Everything above this point is a cache hit.
+    private static func enrichmentHandoffPrompt() -> String {
+        """
+        The place check passed. Now carry out Steps 1–3 from my earlier message:
+        read any visible text, look things up if you need to, and finish by
+        calling `commit_enrichment` with location, blurb_short, blurb_medium and
+        blurb_long (building_name only if you can actually name the subject).
+
+        Anything you noticed during the place check — readable signs, language,
+        setting — is evidence you have already gathered. Use it. Do not
+        contradict the photo metadata.
+        """
+    }
 
     private static func systemPrompt() -> String {
         """
