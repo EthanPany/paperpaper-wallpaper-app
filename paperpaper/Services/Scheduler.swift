@@ -6,6 +6,16 @@ enum Scheduler {
     static func nextFire(for rule: RotationRule, after: Date = .now, calendar: Calendar = .autoupdatingCurrent) -> Date {
         let mask = rule.daysOfWeekMask == 0 ? 0b1111111 : rule.daysOfWeekMask
 
+        // A plain (unaligned) interval is a duration, not a slot in the day:
+        // "every hour" at 23:30 means 00:30, not "next day's first slot".
+        // Only fall through to the per-day search when the fire time lands on
+        // a day the rule excludes.
+        if rule.scheduleMode == .interval && !rule.alignToClock {
+            let candidate = after.addingTimeInterval(Double(max(5, rule.intervalSeconds)))
+            let weekday = calendar.component(.weekday, from: candidate)
+            if mask & (1 << (weekday - 1)) != 0 { return candidate }
+        }
+
         for dayOffset in 0..<14 {
             guard let dayStart = calendar.date(byAdding: .day, value: dayOffset, to: calendar.startOfDay(for: after)) else { continue }
             let weekday = calendar.component(.weekday, from: dayStart)
