@@ -126,6 +126,19 @@ struct NowView: View {
                         Image(systemName: photo.favoritedAt == nil ? "heart" : "heart.fill")
                     }
                     .help(photo.favoritedAt == nil ? "Favorite" : "Unfavorite")
+
+                    // The rotation engine has always excluded hidden photos —
+                    // but with the Library pane gone there was no longer any
+                    // way to hide one. This is that way: the judgement happens
+                    // while you're looking at the photo you don't want.
+                    Button {
+                        Store.shared.hide(photo)
+                        Task { await engine.rotateNow() }
+                    } label: {
+                        Image(systemName: "eye.slash")
+                    }
+                    .help("Not this one — hide it and never show it again")
+                    .disabled(engine.isRotating)
                 }
             }
         }
