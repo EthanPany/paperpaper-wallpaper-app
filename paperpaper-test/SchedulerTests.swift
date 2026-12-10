@@ -32,7 +32,18 @@ struct NearbyScopeTests {
 struct SchedulerTests {
     @Test func offModeUsesIntervalSeconds() {
         let rule = RotationRule(intervalSeconds: 3600, alignToClock: false, dayNightMode: .off)
-        #expect(Scheduler.nextIntervalSeconds(for: rule) == 3600)
+        let calendar = Calendar(identifier: .gregorian)
+        let noon = calendar.date(from: DateComponents(year: 2026, month: 4, day: 22, hour: 12))!
+        #expect(Scheduler.nextIntervalSeconds(for: rule, at: noon, calendar: calendar) == 3600)
+    }
+
+    /// Regression: an unaligned interval used to be clipped at midnight, so
+    /// "every hour" at 23:30 fired at 01:00 instead of 00:30.
+    @Test func unalignedIntervalCrossesMidnight() {
+        let rule = RotationRule(intervalSeconds: 3600, alignToClock: false, dayNightMode: .off)
+        let calendar = Calendar(identifier: .gregorian)
+        let lateEvening = calendar.date(from: DateComponents(year: 2026, month: 4, day: 22, hour: 23, minute: 30))!
+        #expect(Scheduler.nextIntervalSeconds(for: rule, at: lateEvening, calendar: calendar) == 3600)
     }
 
     @Test func separateIntervalsUsesNightAtNight() {
