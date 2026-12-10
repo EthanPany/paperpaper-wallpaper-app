@@ -269,6 +269,10 @@ private struct RuleSnapshot: Codable {
     var repeatCooldownDays: Int
     var preferNearby: Bool
     var matchDaylight: Bool?
+    // Added after the first release — optional so a snapshot written by an
+    // older build still decodes.
+    var nearbyRadiusKm: Int?
+    var strictNearby: Bool?
 
     static func snapshotting(_ rule: RotationRule) -> RuleSnapshot {
         RuleSnapshot(
@@ -285,7 +289,9 @@ private struct RuleSnapshot: Codable {
             allowRepeats: rule.allowRepeats,
             repeatCooldownDays: rule.repeatCooldownDays,
             preferNearby: rule.preferNearby,
-            matchDaylight: rule.matchDaylight
+            matchDaylight: rule.matchDaylight,
+            nearbyRadiusKm: rule.nearbyRadiusKm,
+            strictNearby: rule.strictNearby
         )
     }
 
@@ -304,6 +310,8 @@ private struct RuleSnapshot: Codable {
         && repeatCooldownDays == rule.repeatCooldownDays
         && preferNearby == rule.preferNearby
         && (matchDaylight ?? false) == rule.matchDaylight
+        && (nearbyRadiusKm ?? rule.nearbyRadiusKm) == rule.nearbyRadiusKm
+        && (strictNearby ?? rule.strictNearby) == rule.strictNearby
     }
 
     func apply(to rule: RotationRule) {
@@ -321,5 +329,7 @@ private struct RuleSnapshot: Codable {
         rule.repeatCooldownDays = repeatCooldownDays
         rule.preferNearby = preferNearby
         rule.matchDaylight = matchDaylight ?? false
+        if let nearbyRadiusKm { rule.nearbyRadiusKm = nearbyRadiusKm }
+        if let strictNearby { rule.strictNearby = strictNearby }
     }
 }

@@ -2,6 +2,33 @@ import Testing
 import Foundation
 @testable import paperpaper
 
+@MainActor
+struct NearbyScopeTests {
+    /// The Schedule pane shows one picker; it has to round-trip through the
+    /// three stored fields without changing meaning.
+    @Test func scopeRoundTripsThroughTheStoredFields() {
+        let rule = RotationRule()
+        for scope in RotationRule.NearbyScope.allCases {
+            rule.nearbyScope = scope
+            #expect(rule.nearbyScope == scope, "\(scope) did not round-trip")
+        }
+    }
+
+    @Test func worldwideTurnsOffNearbyEntirely() {
+        let rule = RotationRule()
+        rule.nearbyScope = .worldwide
+        #expect(rule.preferNearby == false)
+        #expect(rule.strictNearby == false)
+    }
+
+    @Test func confirmedOnlyIsStrict() {
+        let rule = RotationRule()
+        rule.nearbyScope = .confirmedOnly
+        #expect(rule.preferNearby)
+        #expect(rule.strictNearby)
+    }
+}
+
 struct SchedulerTests {
     @Test func offModeUsesIntervalSeconds() {
         let rule = RotationRule(intervalSeconds: 3600, alignToClock: false, dayNightMode: .off)

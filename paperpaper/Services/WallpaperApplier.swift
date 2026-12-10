@@ -49,8 +49,12 @@ final class WallpaperApplier {
         ImageCache.shared.fileURL(for: unsplashID)
     }
 
+    /// Get a candidate ready to be looked at: its `Photo` row, its bytes on
+    /// disk, and its EXIF extracted. Idempotent and shared by `apply`,
+    /// `preCache` and the pre-apply locality screen, so screening a candidate
+    /// costs no extra download when it goes on to be applied.
     @discardableResult
-    func apply(unsplash: UnsplashPhoto) async throws -> Photo {
+    func prepare(_ unsplash: UnsplashPhoto) async throws -> (photo: Photo, file: URL) {
         let rawFile = try await ensureDownloaded(id: unsplash.id, url: unsplash.urls.full)
         ImageCache.shared.touch(rawFile)
 
@@ -62,6 +66,47 @@ final class WallpaperApplier {
             Store.shared.context.insert(exif)
             try? Store.shared.context.save()
         }
+        return (photo, rawFile)
+    }
+
+    /// Ask the vision model, as the opening turn of the enrichment
+    /// conversation, whether this photo can be where we searched.
+    ///
+    /// The returned session is what makes this nearly free: `enrichIfNeeded`
+    /// continues the same exchange, so the image and metadata are a cached
+    /// prefix rather than a second upload.
+    func screenLocality(
+        _ photo: Photo,
+        file: URL,
+        region: LocationService.Region,
+        searchQuery: String?,
+        searchWasLocationBiased: Bool
+    ) async -> ArchitectureAgent.Screening {
+        guard isEnrichmentConfigured else { return .unavailable }
+        isEnriching = true
+        defer { isEnriching = !enrichmentTasks.isEmpty }
+        return await ArchitectureAgent.screenLocality(
+            for: photo,
+            imageFileURL: file,
+            region: region,
+            searchQuery: searchQuery,
+            searchWasLocationBiased: searchWasLocationBiased
+        )
+    }
+
+    /// Record that the model placed this photo somewhere other than `region`,
+    /// so the rotation engine never offers it again while you're here.
+    func markRejected(_ photo: Photo, region: LocationService.Region, reason: String) {
+        photo.rejectedAt = .now
+        photo.rejectedForRegion = region.displayName
+        photo.rejectedReason = reason
+        try? Store.shared.context.save()
+        log.info("marked \(photo.unsplashID, privacy: .public) rejected for \(region.displayName, privacy: .public): \(reason, privacy: .public)")
+    }
+
+    @discardableResult
+    func apply(unsplash: UnsplashPhoto) async throws -> Photo {
+        let (photo, rawFile) = try await prepare(unsplash)
 
         // Order matters: set the wallpaper BEFORE writing the widget payload.
         // WallpaperWatcher polls the macOS desktop URL on a 30s tick + on
@@ -215,20 +260,7 @@ final class WallpaperApplier {
     /// photo deduped, so the eventual `apply()`-driven call for the same
     /// photo joins the in-flight task instead of starting a parallel one.
     func preCache(_ unsplash: UnsplashPhoto) async {
-        guard let rawFile = try? await ensureDownloaded(id: unsplash.id, url: unsplash.urls.full) else {
-            return
-        }
-        let photo = Store.shared.upsert(Photo(unsplash: unsplash))
-        // Pull EXIF in here too so the agent gets GPS / camera data when
-        // it runs in the background — matches what apply() does post-download.
-        if photo.exif == nil,
-           let data = try? Data(contentsOf: rawFile),
-           let extracted = ExifReader.read(from: data) {
-            let exif = ExifRecord(extracted: extracted)
-            exif.photo = photo
-            Store.shared.context.insert(exif)
-            try? Store.shared.context.save()
-        }
+        guard let photo = try? await prepare(unsplash).photo else { return }
         // Don't await — let the rotation engine's prefetch loop continue.
         // enrichIfNeeded is idempotent + per-photo deduped so the later
         // apply-side call will join this task or no-op if it finished.
@@ -374,7 +406,15 @@ final class WallpaperApplier {
     /// a location-biased one. Optional — callers that didn't run a search
     /// (manual regenerate, syncWidgetFromCurrent) pass nil and the agent simply
     /// gets no provenance hint.
-    func enrichIfNeeded(_ photo: Photo, searchQuery: String? = nil, searchWasLocationBiased: Bool = false) async {
+    /// `session` carries the locality conversation the rotation engine already
+    /// had with the model about this photo. Passing it means the caption pass
+    /// continues that exchange instead of re-uploading the image.
+    func enrichIfNeeded(
+        _ photo: Photo,
+        searchQuery: String? = nil,
+        searchWasLocationBiased: Bool = false,
+        session: ArchitectureAgent.Session? = nil
+    ) async {
         if let existing = photo.enrichment, existing.enrichedAt != nil { return }
         let id = photo.unsplashID
 
@@ -389,7 +429,7 @@ final class WallpaperApplier {
         let prior = lastEnrichmentTask
         let task: Task<Void, Never> = Task { [weak self] in
             await prior?.value
-            await self?.runEnrichment(photo, searchQuery: searchQuery, searchWasLocationBiased: searchWasLocationBiased)
+            await self?.runEnrichment(photo, searchQuery: searchQuery, searchWasLocationBiased: searchWasLocationBiased, session: session)
         }
         enrichmentTasks[id] = task
         // isEnriching tracks ANY in-flight enrichment, regardless of who
@@ -433,7 +473,12 @@ final class WallpaperApplier {
         return true
     }
 
-    private func runEnrichment(_ photo: Photo, searchQuery: String? = nil, searchWasLocationBiased: Bool = false) async {
+    private func runEnrichment(
+        _ photo: Photo,
+        searchQuery: String? = nil,
+        searchWasLocationBiased: Bool = false,
+        session: ArchitectureAgent.Session? = nil
+    ) async {
         if let existing = photo.enrichment, existing.enrichedAt != nil { return }
 
         let enrichment = photo.enrichment ?? {
@@ -468,7 +513,8 @@ final class WallpaperApplier {
             for: photo,
             imageFileURL: imageURL,
             searchQuery: searchQuery,
-            searchWasLocationBiased: searchWasLocationBiased
+            searchWasLocationBiased: searchWasLocationBiased,
+            resuming: session
         )
         // Only mark enrichedAt when the agent actually produced something
         // usable. A failed run (nil, or empty blurbs) leaves enrichedAt nil

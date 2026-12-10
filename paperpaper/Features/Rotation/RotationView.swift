@@ -16,6 +16,7 @@ struct RotationView: View {
     @State private var customIntervalValue: Int = 60
     @State private var customIntervalUnit: IntervalUnit = .minutes
     @State private var showingCustomInterval: Bool = false
+    @State private var showAdvanced: Bool = false
     @State private var newTimeHour: Int = 9
     @State private var newTimeMinute: Int = 0
 
@@ -34,15 +35,13 @@ struct RotationView: View {
     ]
 
     var body: some View {
+        // Four groups, in the order people actually think about them: when it
+        // runs, what it picks, the rarely-touched knobs, and what it's doing
+        // right now. (It used to be nine sections of equal visual weight.)
         Form {
             scheduleSection
-            modeSection
-            daysSection
-            spacesSection
-            repeatsSection
-            nearbySection
-            topicsSection
-            filtersSection
+            photosSection
+            advancedSection
             statusSection
         }
         .formStyle(.grouped)
@@ -50,6 +49,8 @@ struct RotationView: View {
 
     // MARK: - Sections
 
+    /// Everything about WHEN a rotation happens: on/off, how often, which
+    /// days, and the two conditions that hold it back.
     private var scheduleSection: some View {
         Section("Rotation") {
             Toggle("Enabled", isOn: Binding(
@@ -69,6 +70,9 @@ struct RotationView: View {
                 Text("At specific times").tag(ScheduleMode.specificTimes)
             }
 
+            modeSection
+            daysSection
+
             Toggle("Don't rotate when offline", isOn: Binding(
                 get: { rule.pauseWhenOffline },
                 set: { rule.pauseWhenOffline = $0; try? Store.shared.context.save() }
@@ -77,16 +81,38 @@ struct RotationView: View {
                 get: { rule.pauseOnBattery },
                 set: { rule.pauseOnBattery = $0; try? Store.shared.context.save() }
             ))
-            Text("Skipped rotations resume automatically — within a couple of minutes of reconnecting or plugging in.")
+            Text("A rotation blocked by these is never dropped — it stays owed and runs within seconds of reconnecting, plugging in, or waking your Mac, even if you quit the app in between.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    /// What a rotation is allowed to PICK.
+    private var photosSection: some View {
+        Section("Photos") {
+            nearbySection
+            topicsSection
+            repeatsSection
+        }
+    }
+
+    /// Rarely touched. Collapsed by default so the two sections above are the
+    /// whole screen for most people.
+    private var advancedSection: some View {
+        Section {
+            DisclosureGroup(isExpanded: $showAdvanced) {
+                spacesSection
+                filtersSection
+            } label: {
+                Label("Advanced", systemImage: "ellipsis.circle")
+            }
         }
     }
 
     @ViewBuilder
     private var modeSection: some View {
         if rule.scheduleMode == .interval {
-            Section("Interval") {
+            Group {
                 let isPreset = presetIntervals.contains { $0.seconds == rule.intervalSeconds } && !showingCustomInterval
                 HStack(spacing: 6) {
                     ForEach(0..<presetIntervals.count, id: \.self) { index in
@@ -153,7 +179,7 @@ struct RotationView: View {
                 ))
             }
         } else {
-            Section("Specific times") {
+            Group {
                 if rule.specificMinutesOfDay.isEmpty {
                     Text("No times set — add one below.")
                         .font(.caption)
@@ -201,7 +227,7 @@ struct RotationView: View {
     }
 
     private var daysSection: some View {
-        Section("Days of week") {
+        LabeledContent("Days") {
             HStack(spacing: 6) {
                 let days = Weekday.allCases
                 ForEach(0..<days.count, id: \.self) { index in
@@ -238,8 +264,8 @@ struct RotationView: View {
     }
 
     private var spacesSection: some View {
-        Section("Spaces") {
-            Picker("Behavior", selection: Binding(
+        Group {
+            Picker("Spaces", selection: Binding(
                 get: { rule.spaceMode },
                 set: { rule.spaceMode = $0; try? Store.shared.context.save() }
             )) {
@@ -255,7 +281,7 @@ struct RotationView: View {
     }
 
     private var repeatsSection: some View {
-        Section("Repeats") {
+        Group {
             Toggle("Allow photos to repeat", isOn: Binding(
                 get: { rule.allowRepeats },
                 set: { rule.allowRepeats = $0; try? Store.shared.context.save() }
@@ -270,60 +296,49 @@ struct RotationView: View {
     }
 
     private var nearbySection: some View {
-        Section("Nearby") {
-            Toggle("Prefer photos near my location", isOn: Binding(
-                get: { rule.preferNearby },
+        Group {
+            Picker("Photos from", selection: Binding(
+                get: { rule.nearbyScope },
                 set: { newValue in
-                    rule.preferNearby = newValue
+                    rule.nearbyScope = newValue
                     try? Store.shared.context.save()
-                    if newValue {
-                        Task {
-                            locationStatus = await LocationService.shared.requestAuthorization()
-                        }
+                    if newValue != .worldwide {
+                        Task { locationStatus = await LocationService.shared.requestAuthorization() }
                     }
                 }
-            ))
-
-            if rule.preferNearby {
-                switch locationStatus {
-                case .denied, .restricted:
-                    Label("Location access denied. Open System Settings → Privacy & Security → Location Services to enable paperpaper.", systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                case .notDetermined:
-                    Text("Click the toggle again to grant location access.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                default:
-                    Text("Each rotation tries photos tagged near you first, then falls back to your topics if nothing matches.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            )) {
+                ForEach(RotationRule.NearbyScope.allCases) { scope in
+                    Text(scope.label).tag(scope)
                 }
             }
 
-            Toggle("Match Daylight", isOn: Binding(
+            if rule.preferNearby, locationStatus == .denied || locationStatus == .restricted {
+                Label("Location access denied — paperpaper is searching worldwide instead. Open System Settings → Privacy & Security → Location Services to fix.",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else {
+                Text(rule.nearbyScope.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Toggle("Match daylight", isOn: Binding(
                 get: { rule.matchDaylight },
                 set: { newValue in
                     rule.matchDaylight = newValue
                     try? Store.shared.context.save()
                     if newValue {
-                        Task {
-                            locationStatus = await LocationService.shared.requestAuthorization()
-                        }
+                        Task { locationStatus = await LocationService.shared.requestAuthorization() }
                     }
                 }
             ))
-
-            if rule.matchDaylight {
-                Text("Picks brighter photos around solar noon and darker ones near night, based on the sun's position at your location.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            .help("Prefers brighter photos around solar noon and darker ones near night, based on the sun's position where you are.")
         }
     }
 
     private var topicsSection: some View {
-        Section("Topics") {
+        Group {
             HStack {
                 TextField("Add a topic (e.g. brutalism)", text: $newTopic)
                     .onSubmit { addTopic() }
@@ -351,7 +366,7 @@ struct RotationView: View {
     }
 
     private var filtersSection: some View {
-        Section("Filters") {
+        Group {
             LabeledContent("Aspect ratio") {
                 HStack(spacing: 12) {
                     Stepper(value: Binding(
@@ -420,35 +435,57 @@ struct RotationView: View {
         }
     }
 
+    /// Four lines at most: what it's doing, what's holding it back, what
+    /// happened last, and the button. Everything that used to be its own
+    /// labelled row (Running / Next / Network / Power / Owed / Last photo /
+    /// Last trigger / AI text) now collapses into whichever of those lines it
+    /// belongs to, and lines with nothing to say don't appear.
     private var statusSection: some View {
         Section("Status") {
-            LabeledContent("Running", value: engine.isRunning ? "Yes" : "No")
-            if let next = engine.nextFireAt {
-                LabeledContent("Next rotation", value: formatNextFire(next))
+            let _ = conditionTick   // re-read the live conditions on each tick
+
+            LabeledContent(engine.isRunning ? "Running" : "Paused") {
+                if let owed = engine.owedSince {
+                    HStack(spacing: 5) {
+                        Image(systemName: "clock.badge.exclamationmark")
+                            .foregroundStyle(.orange)
+                        Text("Owed since \(owed.formatted(date: .omitted, time: .shortened)) — runs automatically")
+                    }
+                    .font(.callout)
+                } else if let next = engine.nextFireAt {
+                    Text(engine.isRunning ? formatNextFire(next) : "Would fire \(formatNextFire(next))")
+                        .font(.callout)
+                }
             }
 
-            // Live conditions — what the guard rules are seeing right now. Lets
-            // the user confirm "yes, it's skipping because I'm on battery / the
-            // Wi-Fi dropped" without digging through Console.
-            let _ = conditionTick   // re-read on each tick
-            LabeledContent("Network") {
-                conditionBadge(ok: network.isConnected,
-                               okText: "Connected",
-                               offText: "Offline",
-                               muted: !rule.pauseWhenOffline)
-            }
-            LabeledContent("Power") {
-                let onBattery = PowerService.isOnBattery
-                conditionBadge(ok: !onBattery,
-                               okText: "Plugged in",
-                               offText: "On battery",
-                               muted: !rule.pauseOnBattery)
+            // Only worth a row when a guard is actually armed — otherwise the
+            // network and power state are just noise.
+            if rule.pauseWhenOffline || rule.pauseOnBattery {
+                LabeledContent("Conditions") {
+                    HStack(spacing: 12) {
+                        if rule.pauseWhenOffline {
+                            conditionBadge(ok: network.isConnected,
+                                           okText: "Connected",
+                                           offText: "Offline",
+                                           muted: false)
+                        }
+                        if rule.pauseOnBattery {
+                            conditionBadge(ok: !PowerService.isOnBattery,
+                                           okText: "Plugged in",
+                                           offText: "On battery",
+                                           muted: false)
+                        }
+                    }
+                }
             }
 
-            // Outcome of the most recent rotation tick.
+            // One "last run" line. The trigger detail already carries where the
+            // photo came from ("Near you · Berkeley, CA"), so it isn't repeated
+            // as a separate row, and the AI caption result — which lands 5–30s
+            // later — sits underneath rather than in its own labelled row.
             if let trig = engine.lastTrigger {
-                LabeledContent("Last trigger") {
-                    VStack(alignment: .trailing, spacing: 1) {
+                LabeledContent("Last run") {
+                    VStack(alignment: .trailing, spacing: 2) {
                         HStack(spacing: 5) {
                             Image(systemName: triggerSymbol(trig.kind))
                                 .foregroundStyle(triggerColor(trig.kind))
@@ -456,34 +493,40 @@ struct RotationView: View {
                                 .multilineTextAlignment(.trailing)
                         }
                         .font(.callout)
-                        Text(trig.at.formatted(.relative(presentation: .named)))
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                        HStack(spacing: 5) {
+                            Text(trig.at.formatted(.relative(presentation: .named)))
+                            if let ai = applier.lastEnrichmentStatus {
+                                Text("· AI text: \(ai)")
+                                    .foregroundStyle(ai.hasPrefix("Succeeded") ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.orange))
+                            }
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.trailing)
                     }
-                }
-            }
-
-            // AI text outcome (runs asynchronously after the photo is applied).
-            if let ai = applier.lastEnrichmentStatus {
-                LabeledContent("AI text") {
-                    HStack(spacing: 5) {
-                        Image(systemName: ai.hasPrefix("Succeeded") ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                            .foregroundStyle(ai.hasPrefix("Succeeded") ? .green : .orange)
-                        Text(ai)
-                            .multilineTextAlignment(.trailing)
-                    }
-                    .font(.callout)
                 }
             }
 
             if let err = engine.lastError {
                 Label(err, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
                     .foregroundStyle(.red)
             }
-            Button("Rotate now") {
+
+            Button {
                 Task { await engine.rotateNow() }
+            } label: {
+                HStack(spacing: 6) {
+                    if engine.isRotating {
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.7)
+                    }
+                    Text(engine.isRotating ? "Finding a photo…" : "Rotate now")
+                }
             }
             .buttonStyle(.glass)
+            .disabled(engine.isRotating)
         }
         .task {
             // Refresh the live condition readouts every few seconds while the
