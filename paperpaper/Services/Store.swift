@@ -60,11 +60,29 @@ final class Store {
         return photo
     }
 
+    /// Cap on retained history rows. One per rotation forever adds up — a
+    /// 15-minute schedule writes ~35,000 a year — and nothing reads further
+    /// back than the recent list.
+    private static let historyEventCap = 500
+
     func recordShown(_ photo: Photo, displayID: String? = nil, spaceTag: String? = nil) {
         let event = HistoryEvent(setAt: .now, displayID: displayID, spaceTag: spaceTag)
         event.photo = photo
         context.insert(event)
         photo.lastSeenAt = event.setAt
+        try? context.save()
+        pruneHistory()
+    }
+
+    /// Drop the oldest history rows past the cap. Cheap: only runs after a
+    /// rotation, and does nothing at all until the cap is exceeded.
+    private func pruneHistory() {
+        let descriptor = FetchDescriptor<HistoryEvent>(sortBy: [SortDescriptor(\.setAt, order: .reverse)])
+        guard let count = try? context.fetchCount(descriptor), count > Self.historyEventCap else { return }
+        guard let events = try? context.fetch(descriptor) else { return }
+        for event in events.dropFirst(Self.historyEventCap) {
+            context.delete(event)
+        }
         try? context.save()
     }
 
