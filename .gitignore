@@ -94,3 +94,6 @@ Project BREW.md
 .mcp.json
 opencode.json
 CLAUDE.md
+
+# Shared Xcode schemes are needed by CI
+!paperpaper.xcodeproj/xcshareddata/xcschemes/*.xcscheme
